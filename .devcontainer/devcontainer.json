@@ -1,0 +1,8 @@
+{
+  "name": "conf-probe",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "forwardPorts": [8080],
+  "portsAttributes": { "8080": { "label": "probe", "visibility": "private", "onAutoForward": "silent" } },
+  "postCreateCommand": "bash .devcontainer/probe.sh",
+  "postStartCommand": "nohup bash .devcontainer/serve.sh > /tmp/serve.log 2>&1 &"
+}
