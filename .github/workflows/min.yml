@@ -1,0 +1,7 @@
+name: min
+on: push
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo MINIMAL-OK
