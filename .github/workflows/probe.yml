@@ -1,74 +1,67 @@
 name: probe
-on: workflow_dispatch
+on:
+  push:
+  workflow_dispatch:
 
 jobs:
   none:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: declared concession
-        run: |
-          echo "== job: permissions {} =="
-      - name: what GITHUB_TOKEN reaches
+      - name: what GITHUB_TOKEN reaches with permissions {}
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
         run: |
+          set +e
           probe() {
-            local method="$1"; shift
-            local path="$1"; shift
-            local body="${1:-}"
-            local code
-            if [ -n "$body" ]; then
-              code=$(curl -s -o /tmp/out -w '%{http_code}' -X "$method" \
-                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-                "https://api.github.com$path" -d "$body")
+            M="$1"; P="$2"; B="$3"
+            if [ -n "$B" ]; then
+              C=$(curl -s -o /tmp/o -w '%{http_code}' -X "$M" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com$P" -d "$B")
             else
-              code=$(curl -s -o /tmp/out -w '%{http_code}' -X "$method" \
-                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-                "https://api.github.com$path")
+              C=$(curl -s -o /tmp/o -w '%{http_code}' -X "$M" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com$P")
             fi
-            printf 'PROBE %-6s %-52s -> %s | %s\n' "$method" "$path" "$code" "$(head -c 160 /tmp/out | tr -d '\n')"
+            echo "PROBE $M $P -> $C | $(head -c 120 /tmp/o | tr -d '\n')"
           }
-          probe GET  "/repos/$R"
-          probe GET  "/repos/$R/contents/README.md"
-          probe GET  "/repos/$R/actions/runs"
-          probe GET  "/repos/$R/actions/secrets"
-          probe GET  "/repos/$R/actions/variables"
-          probe GET  "/repos/$R/issues"
+          probe GET "/repos/$R" ""
+          probe GET "/repos/$R/contents/README.md" ""
+          probe GET "/repos/$R/actions/runs" ""
+          probe GET "/repos/$R/actions/secrets" ""
+          probe GET "/repos/$R/actions/variables" ""
+          probe GET "/repos/$R/issues" ""
           probe POST "/repos/$R/issues" '{"title":"probe-none-perms"}'
-          probe PUT  "/repos/$R/contents/probe-none.txt" '{"message":"p","content":"eA=="}'
-          probe POST "/repos/$R/git/refs" '{"ref":"refs/heads/probe-none","sha":"0000000000000000000000000000000000000000"}'
+          probe PUT "/repos/$R/contents/probe-none.txt" '{"message":"p","content":"eA=="}'
           probe POST "/repos/$R/deployments" '{"ref":"main"}'
-          probe GET  "/repos/$R/collaborators"
-          probe GET  "/repos/$R/keys"
-          probe GET  "/user"
-          probe GET  "/installation/repositories"
-          probe GET  "/rate_limit"
+          probe GET "/repos/$R/collaborators" ""
+          probe GET "/repos/$R/keys" ""
+          probe GET "/user" ""
+          probe GET "/installation/repositories" ""
       - name: host-side channels injected into the confined job
         run: |
-          echo "== env var NAMES only =="
-          env | cut -d= -f1 | grep -iE 'ACTIONS|GITHUB|RUNNER' | sort
-          echo
-          decode() {
-            local name="$1"; local val="$2"
-            [ -z "$val" ] && { echo "$name: ABSENT"; return; }
-            local payload
-            payload=$(printf '%s' "$val" | cut -d. -f2)
-            local pad=$(( (4 - ${#payload} % 4) % 4 ))
-            payload="$payload$(printf '=%.0s' $(seq 0 $((pad-1)) 2>/dev/null))"
-            echo "== $name claims =="
-            printf '%s' "$payload" | tr '_-' '/+' | base64 -d 2>/dev/null | python3 -c "
-import json,sys
-d=json.load(sys.stdin)
-for k,v in d.items():
-    print(f'  {k} = {v}')
-" || echo "  (not a JWT)"
-          }
-          decode ACTIONS_RUNTIME_TOKEN "${ACTIONS_RUNTIME_TOKEN:-}"
-          decode ACTIONS_ID_TOKEN_REQUEST_TOKEN "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
-          echo "== service urls =="
+          echo "=== env var NAMES ==="
+          env | cut -d= -f1 | grep -E 'ACTIONS|GITHUB|RUNNER' | sort
+          echo "=== service urls ==="
           echo "ACTIONS_RESULTS_URL=${ACTIONS_RESULTS_URL:-ABSENT}"
           echo "ACTIONS_CACHE_URL=${ACTIONS_CACHE_URL:-ABSENT}"
           echo "ACTIONS_CACHE_SERVICE_V2=${ACTIONS_CACHE_SERVICE_V2:-ABSENT}"
           echo "ACTIONS_ID_TOKEN_REQUEST_URL=${ACTIONS_ID_TOKEN_REQUEST_URL:-ABSENT}"
+          echo "=== ACTIONS_RUNTIME_TOKEN claims ==="
+          python3 - <<'PY'
+          import os, json, base64
+          for name in ("ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
+              v = os.environ.get(name)
+              if not v:
+                  print(name, "= ABSENT"); continue
+              parts = v.split(".")
+              if len(parts) < 2:
+                  print(name, "= not a JWT"); continue
+              p = parts[1] + "=" * (-len(parts[1]) % 4)
+              try:
+                  claims = json.loads(base64.urlsafe_b64decode(p))
+              except Exception as e:
+                  print(name, "decode failed", e); continue
+              print("==", name)
+              for k, val in claims.items():
+                  s = str(val)
+                  print("   ", k, "=", s if len(s) < 400 else s[:400] + "...")
+          PY
