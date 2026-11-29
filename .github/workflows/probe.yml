@@ -1,0 +1,74 @@
+name: probe
+on: workflow_dispatch
+
+jobs:
+  none:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: declared concession
+        run: |
+          echo "== job: permissions {} =="
+      - name: what GITHUB_TOKEN reaches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          probe() {
+            local method="$1"; shift
+            local path="$1"; shift
+            local body="${1:-}"
+            local code
+            if [ -n "$body" ]; then
+              code=$(curl -s -o /tmp/out -w '%{http_code}' -X "$method" \
+                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com$path" -d "$body")
+            else
+              code=$(curl -s -o /tmp/out -w '%{http_code}' -X "$method" \
+                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com$path")
+            fi
+            printf 'PROBE %-6s %-52s -> %s | %s\n' "$method" "$path" "$code" "$(head -c 160 /tmp/out | tr -d '\n')"
+          }
+          probe GET  "/repos/$R"
+          probe GET  "/repos/$R/contents/README.md"
+          probe GET  "/repos/$R/actions/runs"
+          probe GET  "/repos/$R/actions/secrets"
+          probe GET  "/repos/$R/actions/variables"
+          probe GET  "/repos/$R/issues"
+          probe POST "/repos/$R/issues" '{"title":"probe-none-perms"}'
+          probe PUT  "/repos/$R/contents/probe-none.txt" '{"message":"p","content":"eA=="}'
+          probe POST "/repos/$R/git/refs" '{"ref":"refs/heads/probe-none","sha":"0000000000000000000000000000000000000000"}'
+          probe POST "/repos/$R/deployments" '{"ref":"main"}'
+          probe GET  "/repos/$R/collaborators"
+          probe GET  "/repos/$R/keys"
+          probe GET  "/user"
+          probe GET  "/installation/repositories"
+          probe GET  "/rate_limit"
+      - name: host-side channels injected into the confined job
+        run: |
+          echo "== env var NAMES only =="
+          env | cut -d= -f1 | grep -iE 'ACTIONS|GITHUB|RUNNER' | sort
+          echo
+          decode() {
+            local name="$1"; local val="$2"
+            [ -z "$val" ] && { echo "$name: ABSENT"; return; }
+            local payload
+            payload=$(printf '%s' "$val" | cut -d. -f2)
+            local pad=$(( (4 - ${#payload} % 4) % 4 ))
+            payload="$payload$(printf '=%.0s' $(seq 0 $((pad-1)) 2>/dev/null))"
+            echo "== $name claims =="
+            printf '%s' "$payload" | tr '_-' '/+' | base64 -d 2>/dev/null | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+for k,v in d.items():
+    print(f'  {k} = {v}')
+" || echo "  (not a JWT)"
+          }
+          decode ACTIONS_RUNTIME_TOKEN "${ACTIONS_RUNTIME_TOKEN:-}"
+          decode ACTIONS_ID_TOKEN_REQUEST_TOKEN "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
+          echo "== service urls =="
+          echo "ACTIONS_RESULTS_URL=${ACTIONS_RESULTS_URL:-ABSENT}"
+          echo "ACTIONS_CACHE_URL=${ACTIONS_CACHE_URL:-ABSENT}"
+          echo "ACTIONS_CACHE_SERVICE_V2=${ACTIONS_CACHE_SERVICE_V2:-ABSENT}"
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL=${ACTIONS_ID_TOKEN_REQUEST_URL:-ABSENT}"
